@@ -1256,6 +1256,135 @@ a {
 	background-size: min(96vw, 1000px) auto;
 }
 
+.blossom-countdown-section {
+	padding-bottom: 42px;
+}
+
+#blossom-countdown {
+	max-width: 760px;
+	margin: 0 auto;
+	padding: clamp(26px, 5vw, 42px) 22px;
+	border: 1px solid rgba(182, 154, 96, 0.46);
+	background:
+		radial-gradient(ellipse at 50% 0, rgba(182, 154, 96, 0.14), transparent 58%),
+		linear-gradient(145deg, #1d2b30, #101a1f 76%);
+	box-shadow: 0 20px 50px rgba(16, 26, 31, 0.1);
+	color: var(--gold-light);
+	text-align: center;
+}
+
+#blossom-countdown .blossom-countdown-brand,
+#blossom-countdown .blossom-countdown-heading,
+#blossom-countdown .blossom-countdown-date,
+#blossom-countdown .blossom-countdown-label {
+	font-size: 9px;
+	font-weight: 600;
+	letter-spacing: 0.24em;
+}
+
+#blossom-countdown .blossom-countdown-brand {
+	margin: 0;
+}
+
+#blossom-countdown .blossom-countdown-rule {
+	display: block;
+	width: 54px;
+	height: 1px;
+	margin: 20px auto;
+	background: var(--gold);
+}
+
+#blossom-countdown h2 {
+	margin: 0;
+	color: var(--paper-light);
+	font-family: var(--serif);
+	font-size: clamp(38px, 6vw, 52px);
+	font-style: italic;
+	font-weight: 500;
+	line-height: 1;
+}
+
+#blossom-countdown .blossom-countdown-date {
+	margin: 12px 0 26px;
+	color: #e3d5b9;
+}
+
+#blossom-countdown .blossom-countdown-heading {
+	margin: 0;
+}
+
+#blossom-countdown .blossom-countdown-clock {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 9px;
+	max-width: 480px;
+	margin: 18px auto 20px;
+}
+
+#blossom-countdown .blossom-countdown-cell {
+	padding: 14px 4px 12px;
+	border: 1px solid rgba(182, 154, 96, 0.42);
+	background: rgba(255, 255, 255, 0.025);
+}
+
+#blossom-countdown .blossom-countdown-number,
+#blossom-countdown .blossom-countdown-label {
+	display: block;
+}
+
+#blossom-countdown .blossom-countdown-number {
+	font-family: var(--serif);
+	font-size: clamp(28px, 6vw, 44px);
+	font-variant-numeric: tabular-nums;
+	line-height: 1;
+}
+
+#blossom-countdown .blossom-countdown-label {
+	margin-top: 9px;
+	color: #d3c5a9;
+	font-size: 8px;
+	letter-spacing: 0.12em;
+}
+
+#blossom-countdown .blossom-countdown-status {
+	margin: 0;
+	color: var(--paper-light);
+	font-size: 12px;
+	line-height: 1.6;
+}
+
+#blossom-countdown .blossom-countdown-button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 12px;
+	margin: 18px auto 0;
+	padding: 13px 24px;
+	background: var(--gold-light);
+	color: #172127;
+	font-size: 10px;
+	font-weight: 700;
+	letter-spacing: 0.1em;
+	transition: background-color 180ms ease;
+}
+
+#blossom-countdown .blossom-countdown-button:hover,
+#blossom-countdown .blossom-countdown-button:focus-visible {
+	background: #ddc99f;
+}
+
+#blossom-countdown .blossom-countdown-signoff {
+	margin: 0;
+	color: #e3d5b9;
+	font-family: var(--serif);
+	font-size: 16px;
+	font-style: italic;
+}
+
+#blossom-countdown [hidden] {
+	display: none !important;
+}
+
 .tour-page .site-navigation {
 	min-height: 66px;
 }
@@ -1885,6 +2014,24 @@ a {
 }
 
 @media (max-width: 520px) {
+	.blossom-countdown-section {
+		padding-bottom: 30px;
+	}
+
+	#blossom-countdown {
+		padding-right: 14px;
+		padding-left: 14px;
+	}
+
+	#blossom-countdown .blossom-countdown-clock {
+		gap: 6px;
+	}
+
+	#blossom-countdown .blossom-countdown-cell {
+		padding-right: 1px;
+		padding-left: 1px;
+	}
+
 	.tour-video {
 		padding-top: 22px;
 	}

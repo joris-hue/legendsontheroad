@@ -7,7 +7,7 @@
 	<link rel="preconnect" href="https://fonts.googleapis.com">
 	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 	<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600;700&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
-	<link rel="stylesheet" href="css/style.css?v=4">
+	<link rel="stylesheet" href="css/style.css?v=5">
 	<title>Blossom Trail | Legends on the Road</title>
 </head>
 <body class="tour-page blossom-page">
@@ -24,6 +24,38 @@
 				<p class="eyebrow">LEGENDS ON THE ROAD</p>
 				<h1 id="blossom-title">Blossom Trail</h1>
 				<p>Beleef de Blossom Trail in beeld.</p>
+			</div>
+		</section>
+
+		<section class="blossom-countdown-section wrap" aria-label="Aftellen naar de inschrijvingen">
+			<div id="blossom-countdown">
+				<p class="blossom-countdown-brand">LEGENDS ON THE ROAD</p>
+				<span class="blossom-countdown-rule" aria-hidden="true"></span>
+				<h2>Blossom Trail</h2>
+				<p class="blossom-countdown-date">1 MEI 2027</p>
+				<p class="blossom-countdown-heading" data-countdown-heading>THE COUNTDOWN IS ON</p>
+				<div class="blossom-countdown-clock" data-countdown-clock role="timer" aria-label="Tijd tot de inschrijvingen openen">
+					<div class="blossom-countdown-cell">
+						<span class="blossom-countdown-number" data-countdown-days>--</span>
+						<span class="blossom-countdown-label">DAGEN</span>
+					</div>
+					<div class="blossom-countdown-cell">
+						<span class="blossom-countdown-number" data-countdown-hours>--</span>
+						<span class="blossom-countdown-label">UREN</span>
+					</div>
+					<div class="blossom-countdown-cell">
+						<span class="blossom-countdown-number" data-countdown-minutes>--</span>
+						<span class="blossom-countdown-label">MINUTEN</span>
+					</div>
+					<div class="blossom-countdown-cell">
+						<span class="blossom-countdown-number" data-countdown-seconds>--</span>
+						<span class="blossom-countdown-label">SECONDEN</span>
+					</div>
+				</div>
+				<p class="blossom-countdown-status" data-countdown-status aria-live="polite">Inschrijvingen openen op 1 december om 09.00 uur</p>
+				<a class="blossom-countdown-button" data-countdown-button href="https://form.jotform.com/legends_the/blossom-trail-2027" hidden>Schrijf je nu in <span aria-hidden="true">→</span></a>
+				<span class="blossom-countdown-rule" aria-hidden="true"></span>
+				<p class="blossom-countdown-signoff">Een nieuw avontuur. Nieuwe herinneringen.</p>
 			</div>
 		</section>
 
@@ -115,5 +147,53 @@
 			</div>
 		</section>
 	</main>
+	<script>
+		(function () {
+			const countdown = document.getElementById("blossom-countdown");
+			const target = Date.parse("2026-12-01T09:00:00+01:00");
+			const clock = countdown.querySelector("[data-countdown-clock]");
+			const heading = countdown.querySelector("[data-countdown-heading]");
+			const status = countdown.querySelector("[data-countdown-status]");
+			const button = countdown.querySelector("[data-countdown-button]");
+			const values = {
+				days: countdown.querySelector("[data-countdown-days]"),
+				hours: countdown.querySelector("[data-countdown-hours]"),
+				minutes: countdown.querySelector("[data-countdown-minutes]"),
+				seconds: countdown.querySelector("[data-countdown-seconds]")
+			};
+
+			function updateCountdown() {
+				const remaining = Math.max(0, Math.ceil((target - Date.now()) / 1000));
+
+				if (remaining === 0) {
+					clock.hidden = true;
+					heading.hidden = true;
+					status.textContent = "De inschrijvingen zijn geopend!";
+					button.hidden = false;
+					return false;
+				}
+
+				const time = {
+					days: Math.floor(remaining / 86400),
+					hours: Math.floor(remaining / 3600) % 24,
+					minutes: Math.floor(remaining / 60) % 60,
+					seconds: remaining % 60
+				};
+
+				Object.keys(time).forEach(function (unit) {
+					values[unit].textContent = String(time[unit]).padStart(2, "0");
+				});
+				return true;
+			}
+
+			if (updateCountdown()) {
+				const timer = window.setInterval(function () {
+					if (!updateCountdown()) {
+						window.clearInterval(timer);
+					}
+				}, 1000);
+			}
+		})();
+	</script>
 </body>
 </html>
