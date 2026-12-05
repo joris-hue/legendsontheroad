@@ -22,6 +22,7 @@ if (!headers_sent()) {
 session_start();
 
 require_once __DIR__ . '/review_store.php';
+require_once __DIR__ . '/analytics_store.php';
 
 function escapeAdmin(string $value): string
 {
@@ -61,11 +62,49 @@ function adminChallengeForSession(array $admin): ?array
 	return $challenge;
 }
 
+function analyticsAdminSummary(array $data): array
+{
+	$pages = is_array($data['pages'] ?? null) ? $data['pages'] : [];
+	return [
+		'visits' => (int) ($data['visits'] ?? 0),
+		'pageviews' => (int) ($data['pageviews'] ?? 0),
+		'imported_pageviews' => (int) ($data['imported_pageviews'] ?? 0),
+		'signup_clicks' => (int) ($data['signup_clicks'] ?? 0),
+		'sources' => is_array($data['sources'] ?? null) ? $data['sources'] : [],
+		'devices' => is_array($data['devices'] ?? null) ? $data['devices'] : [],
+		'pages' => $pages,
+	];
+}
+
+function analyticsAdminNumber(int $value): string
+{
+	return number_format($value, 0, ',', '.');
+}
+
+function analyticsAdminChange(int $current, int $previous): string
+{
+	if ($previous === 0) {
+		return $current === 0 ? '0%' : 'Nieuw';
+	}
+	$change = 100 * ($current - $previous) / $previous;
+	return ($change > 0 ? '+' : '') . number_format($change, 1, ',', '.') . '%';
+}
+
 $status = '';
 $csrf = ensureAdminCsrf();
 $storageAvailable = false;
 $admin = [];
 $reviews = [];
+$analyticsTab = isset($_GET['tab']) && is_string($_GET['tab']) && $_GET['tab'] === 'analytics';
+$analyticsData = null;
+$analyticsCompareData = null;
+$analyticsSummary = [];
+$analyticsCompareSummary = [];
+$analyticsFrom = '';
+$analyticsTo = '';
+$analyticsCompareFrom = '';
+$analyticsCompareTo = '';
+$analyticsGranularity = 'day';
 
 if (!$secureTransport) {
 	http_response_code(503);
@@ -198,7 +237,27 @@ if ($storageAvailable && $_SERVER['REQUEST_METHOD'] === 'POST') {
 		$action = postedAdminString('action');
 		$id = postedAdminString('id');
 		try {
-			if (!preg_match('/\A[a-f0-9]{32}\z/', $id)) {
+			if ($action === 'import_analytics_logs') {
+				$upload = $_FILES['access_log'] ?? null;
+				if (
+					!is_array($upload) ||
+					!is_int($upload['error'] ?? null) ||
+					($upload['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK ||
+					!is_string($upload['tmp_name'] ?? null) ||
+					!is_uploaded_file($upload['tmp_name'])
+				) {
+					http_response_code(422);
+					$status = 'Kies een geldig accesslogbestand van maximaal 20 MB en probeer opnieuw.';
+				} else {
+					$result = lotAnalyticsImportAccessLog(
+						$upload['tmp_name'],
+						postedAdminString('import_from'),
+						postedAdminString('import_to')
+					);
+					$status = analyticsAdminNumber((int) $result['processed']) . ' paginaweergaven geïmporteerd; ' .
+						analyticsAdminNumber((int) $result['skipped']) . ' regels overgeslagen. Het originele logbestand is niet bewaard.';
+				}
+			} elseif (!preg_match('/\A[a-f0-9]{32}\z/', $id)) {
 				http_response_code(400);
 				$status = 'Ongeldige review.';
 			} elseif ($action === 'approve' && reviewSetStatus($id, 'approved')) {
@@ -297,7 +356,7 @@ if ($storageAvailable && $_SERVER['REQUEST_METHOD'] === 'POST') {
 	}
 }
 
-if ($storageAvailable && $isLoggedIn) {
+if ($storageAvailable && $isLoggedIn && !$analyticsTab) {
 	try {
 		$reviews = reviewAll();
 	} catch (RuntimeException $exception) {
@@ -306,6 +365,70 @@ if ($storageAvailable && $isLoggedIn) {
 		http_response_code(503);
 		$status = 'Reviews konden niet veilig worden gelezen. Beheer is uitgeschakeld.';
 		error_log('Reviews could not be read: ' . $exception->getMessage());
+	}
+}
+
+if ($storageAvailable && $isLoggedIn && $analyticsTab) {
+	$timezone = new DateTimeZone('Europe/Brussels');
+	$today = new DateTimeImmutable('today', $timezone);
+	$defaultTo = $today->format('Y-m-d');
+	$defaultFrom = $today->modify('-29 days')->format('Y-m-d');
+	$queryDate = static function (string $key): string {
+		return is_string($_GET[$key] ?? null) ? $_GET[$key] : '';
+	};
+	$analyticsFrom = $queryDate('from');
+	$analyticsTo = $queryDate('to');
+	$analyticsGranularity = $queryDate('granularity');
+	if (!in_array($analyticsGranularity, ['day', 'week', 'month', 'year'], true)) {
+		$analyticsGranularity = 'day';
+	}
+	if (!lotAnalyticsValidDate($analyticsFrom) || !lotAnalyticsValidDate($analyticsTo) || $analyticsFrom > $analyticsTo) {
+		if ($analyticsFrom !== '' || $analyticsTo !== '') {
+			http_response_code(422);
+			$status = 'De gekozen statistiekperiode is ongeldig; de standaardperiode wordt getoond.';
+		}
+		$analyticsFrom = $defaultFrom;
+		$analyticsTo = $defaultTo;
+	}
+	$mainStart = new DateTimeImmutable($analyticsFrom, $timezone);
+	$mainEnd = new DateTimeImmutable($analyticsTo, $timezone);
+	$periodDays = (int) $mainStart->diff($mainEnd)->format('%a') + 1;
+	if ($periodDays > 730) {
+		http_response_code(422);
+		$status = 'Een statistiekperiode mag maximaal twee jaar zijn.';
+		$analyticsFrom = $defaultFrom;
+		$analyticsTo = $defaultTo;
+		$mainStart = new DateTimeImmutable($analyticsFrom, $timezone);
+		$periodDays = 30;
+	}
+	$defaultCompareTo = $mainStart->modify('-1 day');
+	$defaultCompareFrom = $defaultCompareTo->modify('-' . max(0, $periodDays - 1) . ' days');
+	$analyticsCompareFrom = $queryDate('compare_from');
+	$analyticsCompareTo = $queryDate('compare_to');
+	if ($analyticsCompareFrom === '' && $analyticsCompareTo === '') {
+		$analyticsCompareFrom = $defaultCompareFrom->format('Y-m-d');
+		$analyticsCompareTo = $defaultCompareTo->format('Y-m-d');
+	}
+	if (
+		!lotAnalyticsValidDate($analyticsCompareFrom) ||
+		!lotAnalyticsValidDate($analyticsCompareTo) ||
+		$analyticsCompareFrom > $analyticsCompareTo ||
+		(int) (new DateTimeImmutable($analyticsCompareFrom, $timezone))->diff(new DateTimeImmutable($analyticsCompareTo, $timezone))->format('%a') > 730
+	) {
+		http_response_code(422);
+		$status = 'De vergelijkingsperiode is ongeldig; de vorige periode wordt getoond.';
+		$analyticsCompareFrom = $defaultCompareFrom->format('Y-m-d');
+		$analyticsCompareTo = $defaultCompareTo->format('Y-m-d');
+	}
+	try {
+		$analyticsData = lotAnalyticsReadRange($analyticsFrom, $analyticsTo, $analyticsGranularity);
+		$analyticsCompareData = lotAnalyticsReadRange($analyticsCompareFrom, $analyticsCompareTo, $analyticsGranularity);
+		$analyticsSummary = analyticsAdminSummary($analyticsData);
+		$analyticsCompareSummary = analyticsAdminSummary($analyticsCompareData);
+	} catch (RuntimeException $exception) {
+		http_response_code(503);
+		$status = 'Statistieken konden niet veilig worden geladen. Controleer de private analyticsopslag.';
+		error_log('Analytics dashboard read failed: ' . $exception->getMessage());
 	}
 }
 
@@ -322,7 +445,8 @@ $pendingCount = count(array_filter($reviews, static fn(array $review): bool => (
 	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 	<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600;700&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
 	<link rel="stylesheet" href="css/style.css?v=6">
-	<title>Reviewbeheer | Legends on the Road</title>
+	<link rel="stylesheet" href="css/analytics.css?v=1">
+	<title><?= isset($_GET['tab']) && $_GET['tab'] === 'analytics' ? 'Bezoekersstatistieken' : 'Reviewbeheer' ?> | Legends on the Road</title>
 </head>
 <body class="home-page reviews-admin-page">
 	<header class="home-header">
@@ -331,6 +455,10 @@ $pendingCount = count(array_filter($reviews, static fn(array $review): bool => (
 			<small>Drive – Connect – Remember</small>
 		</a>
 		<nav class="home-navigation" aria-label="Beheernavigatie">
+			<?php if ($isLoggedIn): ?>
+				<a href="review-admin.php"<?= !$analyticsTab ? ' aria-current="page"' : '' ?>>Reviewbeheer</a>
+				<a href="review-admin.php?tab=analytics"<?= $analyticsTab ? ' aria-current="page"' : '' ?>>Statistieken</a>
+			<?php endif; ?>
 			<a href="reviews.php">Bekijk reviews</a>
 			<a href="index.html">Startpagina</a>
 		</nav>
@@ -338,7 +466,7 @@ $pendingCount = count(array_filter($reviews, static fn(array $review): bool => (
 	<main>
 		<section class="reviews-admin" aria-labelledby="admin-title">
 			<p class="home-eyebrow">Beheer</p>
-			<h1 id="admin-title"><?= $isLoggedIn ? 'Reviewoverzicht' : 'Beveiligde toegang' ?></h1>
+			<h1 id="admin-title"><?= $isLoggedIn ? ($analyticsTab ? 'Bezoekersstatistieken' : 'Reviewoverzicht') : 'Beveiligde toegang' ?></h1>
 			<?php if ($status !== ''): ?>
 				<p class="contact-form-status" role="status"><?= escapeAdmin($status) ?></p>
 			<?php endif; ?>
@@ -390,6 +518,214 @@ $pendingCount = count(array_filter($reviews, static fn(array $review): bool => (
 					</details>
 				<?php endif; ?>
 			<?php else: ?>
+				<?php if ($analyticsTab): ?>
+					<?php
+					$current = analyticsAdminSummary($analyticsSummary);
+					$previous = analyticsAdminSummary($analyticsCompareSummary);
+					$chartRows = [];
+					foreach (is_array($analyticsData['series'] ?? null) ? $analyticsData['series'] : [] as $entry) {
+						if (is_array($entry)) {
+							$chartRows[] = $entry;
+						}
+					}
+					$maxChart = 1;
+					foreach ($chartRows as $row) {
+						$maxChart = max($maxChart, (int) ($row['visits'] ?? 0), (int) ($row['pageviews'] ?? 0));
+					}
+					$plotLeft = 58;
+					$plotTop = 18;
+					$plotWidth = 790;
+					$plotHeight = 190;
+					$makePoints = static function (string $metric) use ($chartRows, $maxChart, $plotLeft, $plotTop, $plotWidth, $plotHeight): string {
+						$points = [];
+						$lastIndex = max(1, count($chartRows) - 1);
+						foreach ($chartRows as $index => $row) {
+							$x = $plotLeft + $plotWidth * $index / $lastIndex;
+							$y = $plotTop + $plotHeight - $plotHeight * (int) ($row[$metric] ?? 0) / $maxChart;
+							$points[] = number_format($x, 2, '.', '') . ',' . number_format($y, 2, '.', '');
+						}
+						return implode(' ', $points);
+					};
+					$sourceLabels = [
+						'instagram' => 'Instagram',
+						'facebook' => 'Facebook',
+						'google' => 'Google',
+						'direct' => 'Rechtstreeks / onbekend',
+						'other' => 'Andere websites',
+					];
+					$deviceLabels = [
+						'smartphone' => 'Smartphone',
+						'tablet' => 'Tablet',
+						'desktop' => 'Computer',
+					];
+					$pageLabels = [
+						'/' => 'Startpagina',
+						'/blossom-trail.html' => 'Blossom Trail',
+						'/golden-leaves-tour.html' => 'Golden Leaves Tour',
+						'/vorige-rallys.html' => 'Mooie herinneringen',
+						'/rally-photos.html' => 'Rallyfoto’s',
+						'/reviews.php' => 'Reviews',
+						'/contact.php' => 'Contact',
+						'/privacyverklaring.html' => 'Privacyverklaring',
+					];
+					$todayLimit = (new DateTimeImmutable('today', new DateTimeZone('Europe/Brussels')))->format('Y-m-d');
+					?>
+					<div class="analytics-admin">
+						<div class="reviews-admin-toolbar">
+							<p><strong>Statistieken</strong> · totalen zonder bezoekersprofielen</p>
+							<form method="post">
+								<input type="hidden" name="csrf_token" value="<?= escapeAdmin($csrf) ?>">
+								<button class="admin-link-button" type="submit" name="logout" value="1">Afmelden</button>
+							</form>
+						</div>
+						<p class="analytics-admin-intro">De metingen tellen paginaweergaven, vermoedelijke bezoekstarts en inschrijfknopklikken. Er worden geen bezoekers herkend of aan elkaar gekoppeld.</p>
+
+						<form class="analytics-filter" method="get" action="review-admin.php" aria-label="Statistiekperiode kiezen">
+							<input type="hidden" name="tab" value="analytics">
+							<div class="analytics-filter-grid">
+								<label>Van
+									<input type="date" name="from" value="<?= escapeAdmin($analyticsFrom) ?>" required>
+								</label>
+								<label>Tot en met
+									<input type="date" name="to" value="<?= escapeAdmin($analyticsTo) ?>" required>
+								</label>
+								<label>Vergelijk van
+									<input type="date" name="compare_from" value="<?= escapeAdmin($analyticsCompareFrom) ?>" required>
+								</label>
+								<label>Vergelijk tot en met
+									<input type="date" name="compare_to" value="<?= escapeAdmin($analyticsCompareTo) ?>" required>
+								</label>
+								<label>Weergave
+									<select name="granularity">
+										<option value="day"<?= $analyticsGranularity === 'day' ? ' selected' : '' ?>>Per dag</option>
+										<option value="week"<?= $analyticsGranularity === 'week' ? ' selected' : '' ?>>Per week</option>
+										<option value="month"<?= $analyticsGranularity === 'month' ? ' selected' : '' ?>>Per maand</option>
+										<option value="year"<?= $analyticsGranularity === 'year' ? ' selected' : '' ?>>Per jaar</option>
+									</select>
+								</label>
+								<button class="analytics-submit" type="submit">Periodes vergelijken</button>
+							</div>
+						</form>
+
+						<div class="analytics-kpis" aria-label="Kerncijfers voor <?= escapeAdmin($analyticsFrom) ?> tot <?= escapeAdmin($analyticsTo) ?>">
+							<article class="analytics-kpi"><span>Bezoekstarts*</span><strong><?= analyticsAdminNumber($current['visits']) ?></strong><small>Vergelijking: <?= analyticsAdminChange($current['visits'], $previous['visits']) ?></small></article>
+							<article class="analytics-kpi"><span>Paginaweergaven</span><strong><?= analyticsAdminNumber($current['pageviews']) ?></strong><small>Vergelijking: <?= analyticsAdminChange($current['pageviews'], $previous['pageviews']) ?></small></article>
+							<article class="analytics-kpi"><span>Blossom Trail-pagina</span><strong><?= analyticsAdminNumber((int) ($current['pages']['/blossom-trail.html'] ?? 0)) ?></strong><small>Paginaweergaven</small></article>
+							<article class="analytics-kpi"><span>Inschrijfknopklikken</span><strong><?= analyticsAdminNumber($current['signup_clicks']) ?></strong><small>Vergelijking: <?= analyticsAdminChange($current['signup_clicks'], $previous['signup_clicks']) ?></small></article>
+						</div>
+
+						<section class="analytics-panel" aria-labelledby="analytics-chart-title">
+							<h2 id="analytics-chart-title">Bezoeken en paginaweergaven</h2>
+							<div class="analytics-chart-legend"><span>Bezoekstarts</span><span>Paginaweergaven</span></div>
+							<svg class="analytics-chart" viewBox="0 0 900 250" role="img" aria-labelledby="analytics-chart-title analytics-chart-description">
+								<desc id="analytics-chart-description">Grafiek van bezoekstarts en paginaweergaven voor de gekozen periode.</desc>
+								<line class="chart-grid" x1="<?= $plotLeft ?>" y1="<?= $plotTop ?>" x2="<?= $plotLeft + $plotWidth ?>" y2="<?= $plotTop ?>"></line>
+								<line class="chart-grid" x1="<?= $plotLeft ?>" y1="<?= $plotTop + $plotHeight / 2 ?>" x2="<?= $plotLeft + $plotWidth ?>" y2="<?= $plotTop + $plotHeight / 2 ?>"></line>
+								<line class="chart-grid" x1="<?= $plotLeft ?>" y1="<?= $plotTop + $plotHeight ?>" x2="<?= $plotLeft + $plotWidth ?>" y2="<?= $plotTop + $plotHeight ?>"></line>
+								<text class="chart-label" x="4" y="<?= $plotTop + 4 ?>"><?= analyticsAdminNumber($maxChart) ?></text>
+								<text class="chart-label" x="4" y="<?= $plotTop + $plotHeight / 2 + 4 ?>"><?= analyticsAdminNumber((int) round($maxChart / 2)) ?></text>
+								<text class="chart-label" x="4" y="<?= $plotTop + $plotHeight + 4 ?>">0</text>
+								<?php if ($chartRows !== []): ?>
+									<polyline class="chart-visits" points="<?= escapeAdmin($makePoints('visits')) ?>"></polyline>
+									<polyline class="chart-pageviews" points="<?= escapeAdmin($makePoints('pageviews')) ?>"></polyline>
+									<?php $labelStep = max(1, (int) ceil(count($chartRows) / 6)); ?>
+									<?php foreach ($chartRows as $index => $row): ?>
+										<?php if ($index % $labelStep === 0 || $index === count($chartRows) - 1): ?>
+											<?php $labelX = $plotLeft + $plotWidth * $index / max(1, count($chartRows) - 1); ?>
+											<text class="chart-label" x="<?= number_format($labelX, 2, '.', '') ?>" y="238" text-anchor="middle"><?= escapeAdmin((string) ($row['label'] ?? '')) ?></text>
+										<?php endif; ?>
+									<?php endforeach; ?>
+								<?php endif; ?>
+							</svg>
+							<div class="analytics-table-wrap">
+								<table class="analytics-table">
+									<thead><tr><th>Periode</th><th>Bezoekstarts</th><th>Paginaweergaven</th><th>Inschrijfklikken</th></tr></thead>
+									<tbody>
+										<?php foreach ($chartRows as $row): ?>
+											<tr>
+												<td><?= escapeAdmin((string) ($row['label'] ?? '')) ?></td>
+												<td><?= analyticsAdminNumber((int) ($row['visits'] ?? 0)) ?></td>
+												<td><?= analyticsAdminNumber((int) ($row['pageviews'] ?? 0)) ?></td>
+												<td><?= analyticsAdminNumber((int) ($row['signup_clicks'] ?? 0)) ?></td>
+											</tr>
+										<?php endforeach; ?>
+									</tbody>
+								</table>
+							</div>
+						</section>
+
+						<div class="analytics-tables">
+							<section class="analytics-panel" aria-labelledby="analytics-pages-title">
+								<h2 id="analytics-pages-title">Meest bekeken pagina’s</h2>
+								<div class="analytics-table-wrap"><table class="analytics-table">
+									<thead><tr><th>Pagina</th><th>Weergaven</th></tr></thead>
+									<tbody>
+										<?php if ($current['pages'] === []): ?>
+											<tr><td colspan="2">Nog geen statistieken in deze periode.</td></tr>
+										<?php else: ?>
+											<?php foreach (array_slice($current['pages'], 0, 7, true) as $pagePath => $views): ?>
+												<tr><td><?= escapeAdmin($pageLabels[$pagePath] ?? (string) $pagePath) ?></td><td><?= analyticsAdminNumber((int) $views) ?></td></tr>
+											<?php endforeach; ?>
+										<?php endif; ?>
+									</tbody>
+								</table></div>
+							</section>
+							<section class="analytics-panel" aria-labelledby="analytics-sources-title">
+								<h2 id="analytics-sources-title">Herkomst van bezoekstarts</h2>
+								<div class="analytics-table-wrap"><table class="analytics-table">
+									<thead><tr><th>Bron</th><th>Aantal</th></tr></thead>
+									<tbody>
+										<?php foreach ($sourceLabels as $source => $label): ?>
+											<tr><td><?= escapeAdmin($label) ?></td><td><?= analyticsAdminNumber((int) ($current['sources'][$source] ?? 0)) ?></td></tr>
+										<?php endforeach; ?>
+									</tbody>
+								</table></div>
+							</section>
+							<section class="analytics-panel" aria-labelledby="analytics-devices-title">
+								<h2 id="analytics-devices-title">Apparaatverdeling</h2>
+								<div class="analytics-table-wrap"><table class="analytics-table">
+									<thead><tr><th>Apparaat</th><th>Bezoekstarts</th></tr></thead>
+									<tbody>
+										<?php foreach ($deviceLabels as $device => $label): ?>
+											<tr><td><?= escapeAdmin($label) ?></td><td><?= analyticsAdminNumber((int) ($current['devices'][$device] ?? 0)) ?></td></tr>
+										<?php endforeach; ?>
+									</tbody>
+								</table></div>
+							</section>
+							<section class="analytics-panel" aria-labelledby="analytics-comparison-title">
+								<h2 id="analytics-comparison-title">Vergelijking met vorige periode</h2>
+								<div class="analytics-comparison">
+									<article><span>Bezoekstarts</span><strong><?= analyticsAdminNumber($previous['visits']) ?> · <?= analyticsAdminChange($current['visits'], $previous['visits']) ?></strong></article>
+									<article><span>Paginaweergaven</span><strong><?= analyticsAdminNumber($previous['pageviews']) ?> · <?= analyticsAdminChange($current['pageviews'], $previous['pageviews']) ?></strong></article>
+									<article><span>Inschrijfklikken</span><strong><?= analyticsAdminNumber($previous['signup_clicks']) ?> · <?= analyticsAdminChange($current['signup_clicks'], $previous['signup_clicks']) ?></strong></article>
+									<article><span>Vergelijkingsperiode</span><strong><?= escapeAdmin($analyticsCompareFrom) ?> – <?= escapeAdmin($analyticsCompareTo) ?></strong></article>
+								</div>
+							</section>
+						</div>
+
+						<p class="analytics-note"><strong>Privacy en meetmethode:</strong> er worden geen analyticscookies, browseropslag, bezoekers-ID’s, sessies of fingerprints gebruikt. Alleen totalen per dag, pagina, broncategorie en apparaatcategorie worden bewaard. Een bezoekstart is een paginaweergave zonder interne verwijzer of met een externe verwijzer; zonder bezoekers-ID is dit een benadering en kunnen bezoeken niet aan elkaar worden gekoppeld. De volledige verwijzer, IP-adressen en User-Agent-waarden worden niet in de analyticsbestanden opgeslagen. Geaggregeerde dagtotalen worden na 14 maanden verwijderd.</p>
+
+						<section class="analytics-import" aria-labelledby="analytics-import-title">
+							<h2 id="analytics-import-title">Historische hostinglogs importeren</h2>
+							<p>Importeer alleen niet-overlappende Nginx/Apache combined accesslogs. De import telt alleen bekende HTML-pagina’s; IP-adressen en volledige User-Agent-/verwijzerwaarden worden niet bewaard. Historische logs kunnen geen inschrijfknoppen betrouwbaar meten.</p>
+							<form class="analytics-import-form" method="post" enctype="multipart/form-data">
+								<input type="hidden" name="csrf_token" value="<?= escapeAdmin($csrf) ?>">
+								<input type="hidden" name="action" value="import_analytics_logs">
+								<input type="hidden" name="MAX_FILE_SIZE" value="20971520">
+								<label>Accesslogbestand (.log of .txt)
+									<input type="file" name="access_log" accept=".log,.txt,text/plain" required>
+								</label>
+								<label>Vanaf
+									<input type="date" name="import_from" min="2026-11-11" max="<?= escapeAdmin($todayLimit) ?>" value="2026-11-11" required>
+								</label>
+								<label>Tot en met
+									<input type="date" name="import_to" min="2026-11-11" max="<?= escapeAdmin($todayLimit) ?>" value="<?= escapeAdmin($todayLimit) ?>" required>
+								</label>
+								<button class="analytics-submit" type="submit">Logs importeren</button>
+							</form>
+						</section>
+					</div>
+				<?php else: ?>
 				<div class="reviews-admin-toolbar">
 					<p><strong><?= count($reviews) ?></strong> reviews · <strong><?= $pendingCount ?></strong> in afwachting</p>
 					<form method="post">
@@ -473,6 +809,7 @@ $pendingCount = count(array_filter($reviews, static fn(array $review): bool => (
 							</article>
 						<?php endforeach; ?>
 					</div>
+				<?php endif; ?>
 				<?php endif; ?>
 			<?php endif; ?>
 		</section>

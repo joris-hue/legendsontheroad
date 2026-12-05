@@ -159,6 +159,8 @@ function postedString(string $key): string
 	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 	<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600;700&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
 	<link rel="stylesheet" href="css/style.css?v=6">
+	<link rel="stylesheet" href="css/analytics.css?v=1">
+	<script src="js/analytics.js?v=1" defer></script>
 	<title>Deel je ervaring | Legends on the Road</title>
 </head>
 <body class="home-page reviews-page">
@@ -271,6 +273,7 @@ function postedString(string $key): string
 		<nav aria-label="Footer navigatie">
 			<a href="reviews.php" aria-current="page">Reviews ›</a>
 			<a href="https://www.instagram.com/legends.ontheroad/" target="_blank" rel="noopener noreferrer">Instagram ›</a>
+			<a href="privacyverklaring.html">Privacyverklaring</a>
 			<a href="mailto:info@legendsontheroad.be">Contact ›</a>
 		</nav>
 		<span>© 2026 Legends on the Road</span>
