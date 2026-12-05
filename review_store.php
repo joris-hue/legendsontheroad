@@ -184,9 +184,9 @@ function reviewApproved(): array
 	}));
 }
 
-function reviewAdd(string $name, int $rating, string $text): string
+function reviewAdd(string $name, int $rating, string $text, string $email = '', bool $emailReplyConsent = false): string
 {
-	return reviewWithLock(static function () use ($name, $rating, $text): string {
+	return reviewWithLock(static function () use ($name, $rating, $text, $email, $emailReplyConsent): string {
 		$reviews = reviewReadArray(reviewReviewsFile());
 		$id = bin2hex(random_bytes(16));
 		$reviews[] = [
@@ -194,6 +194,9 @@ function reviewAdd(string $name, int $rating, string $text): string
 			'name' => $name,
 			'rating' => $rating,
 			'text' => $text,
+			'email' => $emailReplyConsent ? $email : '',
+			'email_reply_consent' => $emailReplyConsent && $email !== '',
+			'public_response' => '',
 			'status' => 'pending',
 			'created_at' => gmdate('Y-m-d\TH:i:s\Z'),
 		];
@@ -214,6 +217,26 @@ function reviewSetStatus(string $id, string $status): bool
 		foreach ($reviews as &$review) {
 			if (($review['id'] ?? '') === $id) {
 				$review['status'] = $status;
+				$found = true;
+				break;
+			}
+		}
+		unset($review);
+		if ($found) {
+			reviewWriteArray(reviewReviewsFile(), $reviews);
+		}
+		return $found;
+	});
+}
+
+function reviewSetPublicResponse(string $id, string $response): bool
+{
+	return reviewWithLock(static function () use ($id, $response): bool {
+		$reviews = reviewReadArray(reviewReviewsFile());
+		$found = false;
+		foreach ($reviews as &$review) {
+			if (($review['id'] ?? '') === $id && ($review['status'] ?? '') === 'approved') {
+				$review['public_response'] = $response;
 				$found = true;
 				break;
 			}

@@ -1,6 +1,20 @@
 <?php
 declare(strict_types=1);
 
+ini_set('session.cookie_httponly', '1');
+ini_set('session.use_strict_mode', '1');
+$isHttps = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
+if (!headers_sent()) {
+	session_set_cookie_params([
+		'lifetime' => 0,
+		'path' => '/',
+		'domain' => '',
+		'secure' => $isHttps,
+		'httponly' => true,
+		'samesite' => 'Lax',
+	]);
+	header('Cache-Control: no-store, private');
+}
 session_start();
 require_once __DIR__ . '/review_store.php';
 
@@ -13,7 +27,9 @@ $sent = false;
 $name = '';
 $rating = '';
 $review = '';
+$email = '';
 $consent = false;
+$emailReplyConsent = false;
 $storageAvailable = false;
 $approvedReviews = [];
 
@@ -31,8 +47,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 	$name = trim(postedString('name'));
 	$rating = postedString('rating');
 	$review = trim(str_replace("\r", '', postedString('review')));
+	$email = trim(postedString('email'));
 	$website = trim(postedString('website'));
 	$consent = postedString('consent') === '1';
+	$emailReplyConsent = postedString('email_reply_consent') === '1';
 	$postedToken = postedString('csrf_token');
 	$tokenIsValid = hash_equals($_SESSION['review_csrf_token'], $postedToken);
 	$nameLength = preg_match_all('/./us', $name);
@@ -47,6 +65,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 	} elseif ($website !== '') {
 		http_response_code(400);
 		$status = 'Je review kon niet worden verwerkt. Probeer het opnieuw.';
+	} elseif ($email !== '' && (strlen($email) > 254 || filter_var($email, FILTER_VALIDATE_EMAIL) === false)) {
+		http_response_code(422);
+		$status = 'Vul een geldig e-mailadres in of laat het veld leeg.';
+	} elseif ($email !== '' && !$emailReplyConsent) {
+		http_response_code(422);
+		$status = 'Geef toestemming voor een privéreactie als je een e-mailadres invult.';
 	} elseif (isset($_SESSION['last_review_submission']) && time() - (int) $_SESSION['last_review_submission'] < 30) {
 		http_response_code(429);
 		$status = 'Je hebt net een review verstuurd. Wacht even voordat je opnieuw probeert.';
@@ -67,7 +91,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 	} else {
 		$stored = false;
 		try {
-			reviewAdd($name, (int) $rating, $review);
+			reviewAdd($name, (int) $rating, $review, $email, $emailReplyConsent);
 			$stored = true;
 		} catch (RuntimeException $exception) {
 			error_log('Review could not be stored.');
@@ -103,7 +127,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 			$name = '';
 			$rating = '';
 			$review = '';
+			$email = '';
 			$consent = false;
+			$emailReplyConsent = false;
 		}
 	}
 
@@ -132,7 +158,7 @@ function postedString(string $key): string
 	<link rel="preconnect" href="https://fonts.googleapis.com">
 	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 	<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600;700&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
-	<link rel="stylesheet" href="css/style.css?v=5">
+	<link rel="stylesheet" href="css/style.css?v=6">
 	<title>Deel je ervaring | Legends on the Road</title>
 </head>
 <body class="home-page reviews-page">
@@ -186,6 +212,14 @@ function postedString(string $key): string
 				<textarea id="review" name="review" rows="7" minlength="20" maxlength="2000" placeholder="Jouw verhaal" required><?= escape($review) ?></textarea>
 				<p class="review-guidance">Schrijf minstens 20 tekens. Deel geen gevoelige persoonlijke gegevens.</p>
 
+				<label for="email">E-mailadres (optioneel)</label>
+				<input id="email" name="email" type="email" maxlength="254" autocomplete="email" value="<?= escape($email) ?>">
+				<p class="review-guidance">Alleen gebruikt om je privé per e-mail te antwoorden. Je e-mailadres wordt niet op de website getoond.</p>
+				<label class="review-consent">
+					<input type="checkbox" name="email_reply_consent" value="1"<?= $emailReplyConsent ? ' checked' : '' ?>>
+					<span>Als ik mijn e-mailadres invul, geef ik toestemming om het privé te bewaren zolang mijn review bewaard wordt en uitsluitend te gebruiken om op mijn review te reageren.</span>
+				</label>
+
 				<label class="review-consent">
 					<input type="checkbox" name="consent" value="1"<?= $consent ? ' checked' : '' ?> required>
 					<span>Ik geef toestemming om mijn review na goedkeuring te publiceren.</span>
@@ -213,6 +247,17 @@ function postedString(string $key): string
 								</div>
 								<blockquote><?= nl2br(escape((string) $approvedReview['text'])) ?></blockquote>
 								<p class="review-card-name"><?= escape((string) $approvedReview['name']) ?></p>
+								<?php
+								$publicResponse = is_string($approvedReview['public_response'] ?? null)
+									? trim($approvedReview['public_response'])
+									: '';
+								?>
+								<?php if ($publicResponse !== ''): ?>
+									<div class="review-card-response">
+										<p class="review-card-response-label">Reactie van Legends on the Road</p>
+										<p><?= nl2br(escape($publicResponse)) ?></p>
+									</div>
+								<?php endif; ?>
 							</article>
 						<?php endforeach; ?>
 					</div>

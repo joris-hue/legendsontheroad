@@ -2736,6 +2736,16 @@ p.home-copy {
 	color: var(--home-cream);
 }
 
+.home-recap-actions .home-button-gold {
+	background: #e3d2b1;
+	color: var(--home-forest);
+}
+
+.home-recap-actions .home-button-gold:hover,
+.home-recap-actions .home-button-gold:focus-visible {
+	background: #d7c29a;
+}
+
 .home-text-link {
 	color: #72552f;
 	font-size: 11px;
@@ -3376,6 +3386,31 @@ p.home-copy {
 	overflow-wrap: anywhere;
 }
 
+.review-card-response {
+	margin-top: 20px;
+	padding: 14px 16px;
+	border-left: 2px solid var(--home-gold);
+	background: var(--home-paper);
+	text-align: left;
+}
+
+.review-card-response p {
+	margin: 0;
+	color: #46534b;
+	font-size: 11px;
+	line-height: 1.7;
+	overflow-wrap: anywhere;
+}
+
+.review-card-response .review-card-response-label {
+	margin-bottom: 5px;
+	color: var(--home-forest);
+	font-size: 9px;
+	font-weight: 700;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+}
+
 .reviews-admin {
 	width: min(1060px, 86%);
 	min-height: calc(100vh - 180px);
@@ -3523,6 +3558,17 @@ p.home-copy {
 	font-size: 9px;
 }
 
+.review-admin-email {
+	margin: 12px 0 8px;
+	color: #626b63;
+	font-size: 11px;
+	overflow-wrap: anywhere;
+}
+
+.review-admin-email strong {
+	color: var(--home-forest);
+}
+
 .review-admin-actions {
 	display: flex;
 	flex-wrap: wrap;
@@ -3558,6 +3604,39 @@ p.home-copy {
 
 .admin-action.delete {
 	color: #8a7048;
+}
+
+.review-admin-reply-form {
+	display: grid;
+	gap: 9px;
+	max-width: 760px;
+	margin-top: 20px;
+	padding-top: 18px;
+	border-top: 1px solid #e6e1d8;
+}
+
+.review-admin-reply-form label {
+	color: var(--home-forest);
+	font-size: 10px;
+	font-weight: 700;
+}
+
+.review-admin-reply-form textarea {
+	width: 100%;
+	min-height: 100px;
+	padding: 11px 12px;
+	border: 1px solid #d3c8b3;
+	background: #fffefa;
+	color: #35312b;
+	font: inherit;
+	font-size: 12px;
+	line-height: 1.6;
+	resize: vertical;
+}
+
+.review-admin-reply-form textarea:focus-visible {
+	outline: 2px solid var(--home-gold);
+	outline-offset: 2px;
 }
 
 .admin-action:focus-visible,
@@ -4082,7 +4161,8 @@ p.home-copy {
 	}
 
 	.review-admin-actions form,
-	.admin-action {
+	.admin-action,
+	.review-admin-reply-form .admin-action {
 		width: 100%;
 	}
 }

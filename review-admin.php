@@ -207,6 +207,69 @@ if ($storageAvailable && $_SERVER['REQUEST_METHOD'] === 'POST') {
 				$status = 'De review is geweigerd.';
 			} elseif ($action === 'delete' && reviewDelete($id)) {
 				$status = 'De review is definitief verwijderd.';
+			} elseif ($action === 'save_public_response') {
+				$response = trim(str_replace("\r", '', postedAdminString('public_response')));
+				$responseLength = preg_match_all('/./us', $response);
+				if (
+					$responseLength === false ||
+					$responseLength > 2000 ||
+					strlen($response) > 8000 ||
+					preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', $response) === 1
+				) {
+					http_response_code(422);
+					$status = 'De openbare reactie mag maximaal 2000 tekens bevatten.';
+				} elseif (reviewSetPublicResponse($id, $response)) {
+					$status = $response === ''
+						? 'De openbare reactie is verwijderd.'
+						: 'De openbare reactie is opgeslagen en staat onder de goedgekeurde review.';
+				} else {
+					http_response_code(400);
+					$status = 'Een openbare reactie kan alleen bij een goedgekeurde review worden opgeslagen.';
+				}
+			} elseif ($action === 'send_private_response') {
+				$response = trim(str_replace("\r", '', postedAdminString('private_response')));
+				$responseLength = preg_match_all('/./us', $response);
+				if (
+					$response === '' ||
+					$responseLength === false ||
+					$responseLength > 2000 ||
+					strlen($response) > 8000 ||
+					preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', $response) === 1
+				) {
+					http_response_code(422);
+					$status = 'Schrijf een privéreactie van maximaal 2000 tekens.';
+				} else {
+					$targetReview = null;
+					foreach (reviewAll() as $candidate) {
+						if (($candidate['id'] ?? '') === $id) {
+							$targetReview = $candidate;
+							break;
+						}
+					}
+					$recipient = is_array($targetReview) &&
+						($targetReview['email_reply_consent'] ?? false) === true &&
+						is_string($targetReview['email'] ?? null)
+						? $targetReview['email']
+						: '';
+					if (filter_var($recipient, FILTER_VALIDATE_EMAIL) === false) {
+						http_response_code(400);
+						$status = 'Deze reviewer heeft geen geldig e-mailadres opgegeven.';
+					} else {
+						$reviewerName = is_array($targetReview) && is_string($targetReview['name'] ?? null)
+							? $targetReview['name']
+							: 'deelnemer';
+						$body = 'Dag ' . $reviewerName . ",\r\n\r\n" .
+							"Bedankt voor je review van Legends on the Road. Hieronder vind je onze privéreactie:\r\n\r\n" .
+							str_replace("\n", "\r\n", $response) . "\r\n\r\n" .
+							"Met vriendelijke groet,\r\nLegends on the Road";
+						if (reviewSendEmail($recipient, 'Reactie op jouw review - Legends on the Road', $body)) {
+							$status = 'De privéreactie is per e-mail verstuurd.';
+						} else {
+							http_response_code(503);
+							$status = 'De privéreactie kon niet worden verzonden. Probeer het later opnieuw.';
+						}
+					}
+				}
 			} else {
 				http_response_code(400);
 				$status = 'De actie kon niet worden uitgevoerd.';
@@ -258,7 +321,7 @@ $pendingCount = count(array_filter($reviews, static fn(array $review): bool => (
 	<link rel="preconnect" href="https://fonts.googleapis.com">
 	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 	<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600;700&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
-	<link rel="stylesheet" href="css/style.css">
+	<link rel="stylesheet" href="css/style.css?v=6">
 	<title>Reviewbeheer | Legends on the Road</title>
 </head>
 <body class="home-page reviews-admin-page">
@@ -339,6 +402,13 @@ $pendingCount = count(array_filter($reviews, static fn(array $review): bool => (
 				<?php else: ?>
 					<div class="review-admin-list">
 						<?php foreach ($reviews as $review): ?>
+							<?php
+							$reviewId = is_string($review['id'] ?? null) ? $review['id'] : '';
+							$reviewEmail = ($review['email_reply_consent'] ?? false) === true && is_string($review['email'] ?? null)
+								? $review['email']
+								: '';
+							$publicResponse = is_string($review['public_response'] ?? null) ? $review['public_response'] : '';
+							?>
 							<article class="review-admin-card" data-status="<?= escapeAdmin((string) $review['status']) ?>">
 								<div class="review-admin-card-heading">
 									<div>
@@ -352,6 +422,9 @@ $pendingCount = count(array_filter($reviews, static fn(array $review): bool => (
 									</div>
 								</div>
 								<p class="review-admin-text"><?= nl2br(escapeAdmin((string) $review['text'])) ?></p>
+								<?php if ($reviewEmail !== ''): ?>
+									<p class="review-admin-email"><strong>E-mailadres (privé):</strong> <?= escapeAdmin($reviewEmail) ?></p>
+								<?php endif; ?>
 								<p class="review-admin-date"><?= escapeAdmin((string) $review['created_at']) ?></p>
 								<div class="review-admin-actions">
 									<?php if (($review['status'] ?? '') !== 'approved'): ?>
@@ -373,10 +446,30 @@ $pendingCount = count(array_filter($reviews, static fn(array $review): bool => (
 									<form method="post" onsubmit="return confirm('Deze review definitief verwijderen?');">
 										<input type="hidden" name="csrf_token" value="<?= escapeAdmin($csrf) ?>">
 										<input type="hidden" name="action" value="delete">
-										<input type="hidden" name="id" value="<?= escapeAdmin((string) $review['id']) ?>">
+										<input type="hidden" name="id" value="<?= escapeAdmin($reviewId) ?>">
 										<button class="admin-action delete" type="submit">Verwijderen</button>
 									</form>
 								</div>
+								<?php if (($review['status'] ?? '') === 'approved'): ?>
+									<form class="review-admin-reply-form" method="post">
+										<input type="hidden" name="csrf_token" value="<?= escapeAdmin($csrf) ?>">
+										<input type="hidden" name="action" value="save_public_response">
+										<input type="hidden" name="id" value="<?= escapeAdmin($reviewId) ?>">
+										<label for="public-response-<?= escapeAdmin($reviewId) ?>">Openbare reactie op de website</label>
+										<textarea id="public-response-<?= escapeAdmin($reviewId) ?>" name="public_response" rows="4" maxlength="2000"><?= escapeAdmin($publicResponse) ?></textarea>
+										<button class="admin-action approve" type="submit">Openbare reactie opslaan</button>
+									</form>
+								<?php endif; ?>
+								<?php if (filter_var($reviewEmail, FILTER_VALIDATE_EMAIL) !== false): ?>
+									<form class="review-admin-reply-form" method="post">
+										<input type="hidden" name="csrf_token" value="<?= escapeAdmin($csrf) ?>">
+										<input type="hidden" name="action" value="send_private_response">
+										<input type="hidden" name="id" value="<?= escapeAdmin($reviewId) ?>">
+										<label for="private-response-<?= escapeAdmin($reviewId) ?>">Privéreactie per e-mail</label>
+										<textarea id="private-response-<?= escapeAdmin($reviewId) ?>" name="private_response" rows="4" maxlength="2000" required></textarea>
+										<button class="admin-action approve" type="submit">Verstuur privéreactie</button>
+									</form>
+								<?php endif; ?>
 							</article>
 						<?php endforeach; ?>
 					</div>
