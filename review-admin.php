@@ -561,6 +561,7 @@ $pendingCount = count(array_filter($reviews, static fn(array $review): bool => (
 					$pageLabels = [
 						'/' => 'Startpagina',
 						'/blossom-trail.html' => 'Blossom Trail',
+						'/blossom-trail-video.html' => 'Blossom Trail-video',
 						'/golden-leaves-tour.html' => 'Golden Leaves Tour',
 						'/vorige-rallys.html' => 'Mooie herinneringen',
 						'/rally-photos.html' => 'Rallyfoto’s',

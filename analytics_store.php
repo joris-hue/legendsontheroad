@@ -178,6 +178,7 @@ function lotAnalyticsNormalizePage(string $value): ?string
 	}
 	$allowed = [
 		'/blossom-trail.html',
+		'/blossom-trail-video.html',
 		'/golden-leaves-tour.html',
 		'/vorige-rallys.html',
 		'/rally-photos.html',
