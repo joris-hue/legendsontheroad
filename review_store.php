@@ -57,6 +57,11 @@ function reviewAdminFile(): string
 	return reviewStorageDirectory() . DIRECTORY_SEPARATOR . 'admin.json';
 }
 
+function reviewRetentionFile(): string
+{
+	return reviewStorageDirectory() . DIRECTORY_SEPARATOR . 'retention.json';
+}
+
 function reviewReadArray(string $file): array
 {
 	if (!file_exists($file)) {
@@ -153,14 +158,86 @@ function reviewUpdateAdmin(callable $callback)
 {
 	return reviewWithLock(static function () use ($callback) {
 		$admin = reviewReadArray(reviewAdminFile());
+		reviewPruneAdminSecurityData($admin, time());
 		$result = $callback($admin);
 		reviewWriteArray(reviewAdminFile(), $admin);
 		return $result;
 	});
 }
 
+function reviewPruneAdminSecurityData(array &$admin, int $now): void
+{
+	$retention = reviewReadArray(reviewRetentionFile());
+	if ($retention === []) {
+		$retention = [
+			'format' => 'lot-review-retention',
+			'version' => 1,
+			'retention_since' => gmdate('Y-m-d\TH:i:s\Z', $now),
+			'security_retention_since' => $now,
+		];
+		reviewWriteArray(reviewRetentionFile(), $retention);
+	}
+	if (
+		($retention['format'] ?? '') !== 'lot-review-retention' ||
+		($retention['version'] ?? 0) !== 1
+	) {
+		throw new RuntimeException('The review retention marker is invalid.');
+	}
+	$securityRetentionSince = $retention['security_retention_since'] ?? null;
+	if ($securityRetentionSince === null) {
+		$securityRetentionSince = $now;
+		$retention['security_retention_since'] = $securityRetentionSince;
+		reviewWriteArray(reviewRetentionFile(), $retention);
+	} elseif (!is_int($securityRetentionSince) || $securityRetentionSince < 0) {
+		throw new RuntimeException('The review security retention start time is invalid.');
+	}
+
+	$admin['code_requests'] = array_values(array_filter(
+		is_array($admin['code_requests'] ?? null) ? $admin['code_requests'] : [],
+		static fn($timestamp): bool => !is_int($timestamp) || $timestamp < $securityRetentionSince || $timestamp > $now - 3600
+	));
+
+	$clientRequests = is_array($admin['client_code_requests'] ?? null)
+		? $admin['client_code_requests']
+		: [];
+	foreach ($clientRequests as $key => $timestamps) {
+		if (!is_array($timestamps)) {
+			continue;
+		}
+		$recent = array_values(array_filter(
+			$timestamps,
+			static fn($timestamp): bool => !is_int($timestamp) || $timestamp < $securityRetentionSince || $timestamp > $now - 3600
+		));
+		if ($recent === []) {
+			unset($clientRequests[$key]);
+		} else {
+			$clientRequests[$key] = $recent;
+		}
+	}
+	$admin['client_code_requests'] = $clientRequests;
+
+	$loginFailures = is_array($admin['login_failures'] ?? null)
+		? $admin['login_failures']
+		: [];
+	foreach ($loginFailures as $key => $failure) {
+		if (!is_array($failure)) {
+			continue;
+		}
+		$lastAttempt = $failure['last_attempt'] ?? $failure['locked_until'] ?? null;
+		if (!is_int($lastAttempt) || $lastAttempt < $securityRetentionSince) {
+			continue;
+		}
+		if ($lastAttempt < $now - (30 * 86400) && (int) ($failure['locked_until'] ?? 0) <= $now) {
+			unset($loginFailures[$key]);
+		}
+	}
+	$admin['login_failures'] = $loginFailures;
+}
+
 function reviewGetAdmin(): array
 {
+	reviewUpdateAdmin(static function (array &$admin): void {
+	});
 	return reviewWithLock(static function (): array {
 		return reviewReadArray(reviewAdminFile());
 	});
@@ -168,6 +245,7 @@ function reviewGetAdmin(): array
 
 function reviewAll(): array
 {
+	reviewPruneExpired();
 	$reviews = reviewWithLock(static function (): array {
 		return reviewReadArray(reviewReviewsFile());
 	});
@@ -177,6 +255,94 @@ function reviewAll(): array
 	return $reviews;
 }
 
+function reviewPruneExpired(): void
+{
+	$now = new DateTimeImmutable('now', new DateTimeZone('UTC'));
+	reviewWithLock(static function () use ($now): void {
+		$retention = reviewReadArray(reviewRetentionFile());
+		if ($retention === []) {
+			$retention = [
+				'format' => 'lot-review-retention',
+				'version' => 1,
+				'retention_since' => $now->format('Y-m-d\TH:i:s\Z'),
+			];
+			reviewWriteArray(reviewRetentionFile(), $retention);
+		}
+		if (
+			($retention['format'] ?? '') !== 'lot-review-retention' ||
+			($retention['version'] ?? 0) !== 1 ||
+			!is_string($retention['retention_since'] ?? null)
+		) {
+			throw new RuntimeException('The review retention marker is invalid.');
+		}
+		$retentionTimestamp = strtotime($retention['retention_since']);
+		if ($retentionTimestamp === false) {
+			throw new RuntimeException('The review retention start date is invalid.');
+		}
+
+		$reviews = reviewReadArray(reviewReviewsFile());
+		$kept = [];
+		$changed = false;
+		foreach ($reviews as $review) {
+			$createdAt = is_array($review) && is_string($review['created_at'] ?? null)
+				? strtotime($review['created_at'])
+				: false;
+			if (!is_array($review) || $createdAt === false) {
+				$kept[] = $review;
+				continue;
+			}
+			if ($createdAt < $retentionTimestamp) {
+				$kept[] = $review;
+				continue;
+			}
+
+			$created = (new DateTimeImmutable('@' . $createdAt))->setTimezone(new DateTimeZone('UTC'));
+			$status = is_string($review['status'] ?? null) ? $review['status'] : '';
+			$expiresAt = null;
+			if ($status === 'approved') {
+				$expiresAt = $created->modify('+3 years');
+			} elseif ($status === 'pending') {
+				$expiresAt = $created->modify('+6 months');
+			} elseif ($status === 'rejected') {
+				$statusTimestamp = is_string($review['status_updated_at'] ?? null)
+					? strtotime($review['status_updated_at'])
+					: false;
+				$decision = $statusTimestamp === false
+					? $created
+					: (new DateTimeImmutable('@' . $statusTimestamp))->setTimezone(new DateTimeZone('UTC'));
+				$expiresAt = $decision->modify('+6 months');
+			}
+
+			if ($expiresAt !== null && $now >= $expiresAt) {
+				$changed = true;
+				continue;
+			}
+
+			$email = is_string($review['email'] ?? null) ? $review['email'] : '';
+			if ($email !== '') {
+				$replyTimestamp = is_string($review['private_reply_at'] ?? null)
+					? strtotime($review['private_reply_at'])
+					: false;
+				$lastReply = $replyTimestamp === false
+					? $created
+					: (new DateTimeImmutable('@' . $replyTimestamp))->setTimezone(new DateTimeZone('UTC'));
+				if ($now >= $lastReply->modify('+12 months')) {
+					$review['email'] = '';
+					$review['email_reply_consent'] = false;
+					unset($review['email_reply_consent_at'], $review['email_reply_consent_version']);
+					unset($review['private_reply_at']);
+					$changed = true;
+				}
+			}
+			$kept[] = $review;
+		}
+
+		if ($changed) {
+			reviewWriteArray(reviewReviewsFile(), $kept);
+		}
+	});
+}
+
 function reviewApproved(): array
 {
 	return array_values(array_filter(reviewAll(), static function (array $review): bool {
@@ -184,11 +350,23 @@ function reviewApproved(): array
 	}));
 }
 
-function reviewAdd(string $name, int $rating, string $text, string $email = '', bool $emailReplyConsent = false): string
+function reviewAdd(
+	string $name,
+	int $rating,
+	string $text,
+	string $email = '',
+	bool $emailReplyConsent = false,
+	bool $publicationConsent = false
+): string
 {
+	if (!$publicationConsent) {
+		throw new InvalidArgumentException('Publication consent is required to add a review.');
+	}
+
 	return reviewWithLock(static function () use ($name, $rating, $text, $email, $emailReplyConsent): string {
 		$reviews = reviewReadArray(reviewReviewsFile());
 		$id = bin2hex(random_bytes(16));
+		$createdAt = gmdate('Y-m-d\TH:i:s\Z');
 		$reviews[] = [
 			'id' => $id,
 			'name' => $name,
@@ -196,9 +374,15 @@ function reviewAdd(string $name, int $rating, string $text, string $email = '', 
 			'text' => $text,
 			'email' => $emailReplyConsent ? $email : '',
 			'email_reply_consent' => $emailReplyConsent && $email !== '',
+			'email_reply_consent_at' => $emailReplyConsent && $email !== '' ? $createdAt : null,
+			'email_reply_consent_version' => $emailReplyConsent && $email !== '' ? 1 : null,
+			'publication_consent' => true,
+			'publication_consent_at' => $createdAt,
+			'publication_consent_version' => 1,
 			'public_response' => '',
 			'status' => 'pending',
-			'created_at' => gmdate('Y-m-d\TH:i:s\Z'),
+			'created_at' => $createdAt,
+			'status_updated_at' => $createdAt,
 		];
 		reviewWriteArray(reviewReviewsFile(), $reviews);
 		return $id;
@@ -216,7 +400,11 @@ function reviewSetStatus(string $id, string $status): bool
 		$found = false;
 		foreach ($reviews as &$review) {
 			if (($review['id'] ?? '') === $id) {
+				if ($status === 'approved' && !reviewHasPublicationConsent($review)) {
+					return false;
+				}
 				$review['status'] = $status;
+				$review['status_updated_at'] = gmdate('Y-m-d\TH:i:s\Z');
 				$found = true;
 				break;
 			}
@@ -229,6 +417,14 @@ function reviewSetStatus(string $id, string $status): bool
 	});
 }
 
+function reviewHasPublicationConsent(array $review): bool
+{
+	return ($review['publication_consent'] ?? false) === true &&
+		($review['publication_consent_version'] ?? null) === 1 &&
+		is_string($review['publication_consent_at'] ?? null) &&
+		strtotime($review['publication_consent_at']) !== false;
+}
+
 function reviewSetPublicResponse(string $id, string $response): bool
 {
 	return reviewWithLock(static function () use ($id, $response): bool {
@@ -237,6 +433,31 @@ function reviewSetPublicResponse(string $id, string $response): bool
 		foreach ($reviews as &$review) {
 			if (($review['id'] ?? '') === $id && ($review['status'] ?? '') === 'approved') {
 				$review['public_response'] = $response;
+				$found = true;
+				break;
+			}
+		}
+		unset($review);
+		if ($found) {
+			reviewWriteArray(reviewReviewsFile(), $reviews);
+		}
+		return $found;
+	});
+}
+
+function reviewMarkPrivateResponseSent(string $id): bool
+{
+	return reviewWithLock(static function () use ($id): bool {
+		$reviews = reviewReadArray(reviewReviewsFile());
+		$found = false;
+		foreach ($reviews as &$review) {
+			if (
+				($review['id'] ?? '') === $id &&
+				($review['email_reply_consent'] ?? false) === true &&
+				is_string($review['email'] ?? null) &&
+				$review['email'] !== ''
+			) {
+				$review['private_reply_at'] = gmdate('Y-m-d\TH:i:s\Z');
 				$found = true;
 				break;
 			}

@@ -260,8 +260,13 @@ if ($storageAvailable && $_SERVER['REQUEST_METHOD'] === 'POST') {
 			} elseif (!preg_match('/\A[a-f0-9]{32}\z/', $id)) {
 				http_response_code(400);
 				$status = 'Ongeldige review.';
-			} elseif ($action === 'approve' && reviewSetStatus($id, 'approved')) {
-				$status = 'De review is goedgekeurd en wordt nu op de website getoond.';
+			} elseif ($action === 'approve') {
+				if (reviewSetStatus($id, 'approved')) {
+					$status = 'De review is goedgekeurd en wordt nu op de website getoond.';
+				} else {
+					http_response_code(422);
+					$status = 'De review kan niet worden goedgekeurd omdat geregistreerde publicatietoestemming ontbreekt.';
+				}
 			} elseif ($action === 'reject' && reviewSetStatus($id, 'rejected')) {
 				$status = 'De review is geweigerd.';
 			} elseif ($action === 'delete' && reviewDelete($id)) {
@@ -321,8 +326,12 @@ if ($storageAvailable && $_SERVER['REQUEST_METHOD'] === 'POST') {
 							"Bedankt voor je review van Legends on the Road. Hieronder vind je onze privéreactie:\r\n\r\n" .
 							str_replace("\n", "\r\n", $response) . "\r\n\r\n" .
 							"Met vriendelijke groet,\r\nLegends on the Road";
-						if (reviewSendEmail($recipient, 'Reactie op jouw review - Legends on the Road', $body)) {
+						$mailSent = reviewSendEmail($recipient, 'Reactie op jouw review - Legends on the Road', $body);
+						if ($mailSent) {
 							$status = 'De privéreactie is per e-mail verstuurd.';
+							if (!reviewMarkPrivateResponseSent($id)) {
+								throw new RuntimeException('The review reply timestamp could not be stored.');
+							}
 						} else {
 							http_response_code(503);
 							$status = 'De privéreactie kon niet worden verzonden. Probeer het later opnieuw.';
@@ -441,10 +450,7 @@ $pendingCount = count(array_filter($reviews, static fn(array $review): bool => (
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<meta name="robots" content="noindex, nofollow">
-	<link rel="preconnect" href="https://fonts.googleapis.com">
-	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-	<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600;700&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
-	<link rel="stylesheet" href="css/style.css?v=6">
+	<link rel="stylesheet" href="css/style.css?v=11">
 	<link rel="stylesheet" href="css/analytics.css?v=1">
 	<title><?= isset($_GET['tab']) && $_GET['tab'] === 'analytics' ? 'Bezoekersstatistieken' : 'Reviewbeheer' ?> | Legends on the Road</title>
 </head>
@@ -579,7 +585,7 @@ $pendingCount = count(array_filter($reviews, static fn(array $review): bool => (
 								<button class="admin-link-button" type="submit" name="logout" value="1">Afmelden</button>
 							</form>
 						</div>
-						<p class="analytics-admin-intro">De metingen tellen paginaweergaven, vermoedelijke bezoekstarts en inschrijfknopklikken. Er worden geen bezoekers herkend of aan elkaar gekoppeld.</p>
+						<p class="analytics-admin-intro">Paginaweergaven komen uit accesslogs die hier momenteel handmatig worden geïmporteerd; automatische verwerking hangt af van de hostingmogelijkheden. Inschrijfklikken worden automatisch via een eerste-partijverzoek geteld. De applicatie bewaart alleen dagtotalen, geen IP-adressen, User-Agents, verwijzers, cookies of bezoekers-ID’s. De hostingprovider kan netwerkgegevens wel in zijn eigen accesslogs verwerken.</p>
 
 						<form class="analytics-filter" method="get" action="review-admin.php" aria-label="Statistiekperiode kiezen">
 							<input type="hidden" name="tab" value="analytics">
@@ -612,7 +618,7 @@ $pendingCount = count(array_filter($reviews, static fn(array $review): bool => (
 							<article class="analytics-kpi"><span>Bezoekstarts*</span><strong><?= analyticsAdminNumber($current['visits']) ?></strong><small>Vergelijking: <?= analyticsAdminChange($current['visits'], $previous['visits']) ?></small></article>
 							<article class="analytics-kpi"><span>Paginaweergaven</span><strong><?= analyticsAdminNumber($current['pageviews']) ?></strong><small>Vergelijking: <?= analyticsAdminChange($current['pageviews'], $previous['pageviews']) ?></small></article>
 							<article class="analytics-kpi"><span>Blossom Trail-pagina</span><strong><?= analyticsAdminNumber((int) ($current['pages']['/blossom-trail.html'] ?? 0)) ?></strong><small>Paginaweergaven</small></article>
-							<article class="analytics-kpi"><span>Inschrijfknopklikken</span><strong><?= analyticsAdminNumber($current['signup_clicks']) ?></strong><small>Vergelijking: <?= analyticsAdminChange($current['signup_clicks'], $previous['signup_clicks']) ?></small></article>
+							<article class="analytics-kpi"><span>Inschrijfklikken</span><strong><?= analyticsAdminNumber($current['signup_clicks']) ?></strong><small>Dagtotalen, zonder bezoekers-ID</small></article>
 						</div>
 
 						<section class="analytics-panel" aria-labelledby="analytics-chart-title">
@@ -704,11 +710,11 @@ $pendingCount = count(array_filter($reviews, static fn(array $review): bool => (
 							</section>
 						</div>
 
-						<p class="analytics-note"><strong>Privacy en meetmethode:</strong> er worden geen analyticscookies, browseropslag, bezoekers-ID’s, sessies of fingerprints gebruikt. Alleen totalen per dag, pagina, broncategorie en apparaatcategorie worden bewaard. Een bezoekstart is een paginaweergave zonder interne verwijzer of met een externe verwijzer; zonder bezoekers-ID is dit een benadering en kunnen bezoeken niet aan elkaar worden gekoppeld. De volledige verwijzer, IP-adressen en User-Agent-waarden worden niet in de analyticsbestanden opgeslagen. Geaggregeerde dagtotalen worden na 14 maanden verwijderd.</p>
+						<p class="analytics-note"><strong>Privacy en meetmethode:</strong> er worden geen analyticscookies, browseropslag, bezoekers-ID’s of fingerprints gebruikt. Een klik op een Jotform-inschrijflink verstuurt een eerste-partij-POST zonder cookies of verwijzer; de applicatie bewaart alleen het dagtotaal en koppelt klikken niet aan bezoekers. Paginaweergaven komen voorlopig uit handmatig geïmporteerde accesslogs. De importer bewaart alleen totalen per dag, pagina, broncategorie en apparaatcategorie; een bezoekstart is een benadering en bezoeken worden niet aan elkaar gekoppeld. IP-adressen, User-Agents en verwijzers worden niet in de analyticsbestanden opgeslagen, maar kunnen in hostinglogs voorkomen. Nieuwe dagtotalen worden bij de eerstvolgende statistiek- of klikverwerking opgeschoond zodra ze ouder zijn dan 14 maanden; statistiekbestanden van vóór de activering worden niet automatisch verwijderd.</p>
 
 						<section class="analytics-import" aria-labelledby="analytics-import-title">
 							<h2 id="analytics-import-title">Historische hostinglogs importeren</h2>
-							<p>Importeer alleen niet-overlappende Nginx/Apache combined accesslogs. De import telt alleen bekende HTML-pagina’s; IP-adressen en volledige User-Agent-/verwijzerwaarden worden niet bewaard. Historische logs kunnen geen inschrijfknoppen betrouwbaar meten.</p>
+							<p>Importeer alleen niet-overlappende Nginx/Apache combined accesslogs. Het aangeleverde bestand wordt tijdelijk verwerkt en niet door de statistiekmodule opgeslagen; de import telt alleen bekende HTML-pagina’s. IP-adressen en volledige User-Agent-/verwijzerwaarden worden niet bewaard. Historische logs kunnen geen inschrijfknoppen betrouwbaar meten.</p>
 							<form class="analytics-import-form" method="post" enctype="multipart/form-data">
 								<input type="hidden" name="csrf_token" value="<?= escapeAdmin($csrf) ?>">
 								<input type="hidden" name="action" value="import_analytics_logs">
@@ -744,6 +750,9 @@ $pendingCount = count(array_filter($reviews, static fn(array $review): bool => (
 							$reviewEmail = ($review['email_reply_consent'] ?? false) === true && is_string($review['email'] ?? null)
 								? $review['email']
 								: '';
+							$publicationConsentAt = is_string($review['publication_consent_at'] ?? null)
+								? $review['publication_consent_at']
+								: '';
 							$publicResponse = is_string($review['public_response'] ?? null) ? $review['public_response'] : '';
 							?>
 							<article class="review-admin-card" data-status="<?= escapeAdmin((string) $review['status']) ?>">
@@ -762,6 +771,13 @@ $pendingCount = count(array_filter($reviews, static fn(array $review): bool => (
 								<?php if ($reviewEmail !== ''): ?>
 									<p class="review-admin-email"><strong>E-mailadres (privé):</strong> <?= escapeAdmin($reviewEmail) ?></p>
 								<?php endif; ?>
+								<p class="review-admin-date">
+									<?php if (reviewHasPublicationConsent($review)): ?>
+										Publicatietoestemming vastgelegd: <?= escapeAdmin($publicationConsentAt) ?> (versie <?= (int) $review['publication_consent_version'] ?>)
+									<?php else: ?>
+										Geen publicatietoestemming geregistreerd; goedkeuring is geblokkeerd. Controleer een eventuele bestaande publicatie afzonderlijk.
+									<?php endif; ?>
+								</p>
 								<p class="review-admin-date"><?= escapeAdmin((string) $review['created_at']) ?></p>
 								<div class="review-admin-actions">
 									<?php if (($review['status'] ?? '') !== 'approved'): ?>

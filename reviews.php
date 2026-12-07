@@ -91,7 +91,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 	} else {
 		$stored = false;
 		try {
-			reviewAdd($name, (int) $rating, $review, $email, $emailReplyConsent);
+			reviewAdd($name, (int) $rating, $review, $email, $emailReplyConsent, $consent);
 			$stored = true;
 		} catch (RuntimeException $exception) {
 			error_log('Review could not be stored.');
@@ -155,12 +155,8 @@ function postedString(string $key): string
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<meta name="description" content="Deel je ervaring met Legends on the Road. Reviews worden eerst goedgekeurd voordat ze op de website verschijnen.">
-	<link rel="preconnect" href="https://fonts.googleapis.com">
-	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-	<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600;700&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
-	<link rel="stylesheet" href="css/style.css?v=6">
+	<link rel="stylesheet" href="css/style.css?v=11">
 	<link rel="stylesheet" href="css/analytics.css?v=1">
-	<script src="js/analytics.js?v=1" defer></script>
 	<title>Deel je ervaring | Legends on the Road</title>
 </head>
 <body class="home-page reviews-page">
@@ -182,6 +178,7 @@ function postedString(string $key): string
 			<p class="home-eyebrow">Legends on the Road</p>
 			<h1 id="reviews-title">Deel jouw ervaring</h1>
 			<p class="reviews-intro">Elke rondrit vertelt een verhaal. We zijn benieuwd naar dat van jou.</p>
+			<p class="review-guidance">Je review wordt alleen na goedkeuring gepubliceerd. Je kunt je toestemming intrekken of verwijdering aanvragen via <a href="mailto:info@legendsontheroad.be?subject=Verwijderingsverzoek%20review">info@legendsontheroad.be</a>. <a href="privacyverklaring.html#reviews">Lees de privacyinformatie</a>.</p>
 			<?php if ($status !== ''): ?>
 				<p class="contact-form-status" role="status"><?= escape($status) ?></p>
 			<?php endif; ?>
@@ -216,15 +213,15 @@ function postedString(string $key): string
 
 				<label for="email">E-mailadres (optioneel)</label>
 				<input id="email" name="email" type="email" maxlength="254" autocomplete="email" value="<?= escape($email) ?>">
-				<p class="review-guidance">Alleen gebruikt om je privé per e-mail te antwoorden. Je e-mailadres wordt niet op de website getoond.</p>
+				<p class="review-guidance">Alleen gebruikt om je privé per e-mail te antwoorden; niet op de website getoond. We verwijderen het uiterlijk 12 maanden na onze laatste privéreactie.</p>
 				<label class="review-consent">
 					<input type="checkbox" name="email_reply_consent" value="1"<?= $emailReplyConsent ? ' checked' : '' ?>>
-					<span>Als ik mijn e-mailadres invul, geef ik toestemming om het privé te bewaren zolang mijn review bewaard wordt en uitsluitend te gebruiken om op mijn review te reageren.</span>
+					<span>Als ik mijn e-mailadres invul, geef ik toestemming om het privé te bewaren en uitsluitend te gebruiken om op mijn review te reageren, tot uiterlijk 12 maanden na de laatste privéreactie. Ik kan deze toestemming eerder intrekken.</span>
 				</label>
 
 				<label class="review-consent">
 					<input type="checkbox" name="consent" value="1"<?= $consent ? ' checked' : '' ?> required>
-					<span>Ik geef toestemming om mijn review na goedkeuring te publiceren.</span>
+					<span>Ik geef toestemming om mijn review en mijn opgegeven naam na goedkeuring maximaal 3 jaar op de website te publiceren. Ik kan mijn toestemming intrekken en verwijdering vragen.</span>
 				</label>
 
 				<button class="home-button" type="submit">Deel mijn ervaring <span aria-hidden="true">→</span></button>
@@ -274,6 +271,7 @@ function postedString(string $key): string
 			<a href="reviews.php" aria-current="page">Reviews ›</a>
 			<a href="https://www.instagram.com/legends.ontheroad/" target="_blank" rel="noopener noreferrer">Instagram ›</a>
 			<a href="privacyverklaring.html">Privacyverklaring</a>
+			<a href="privacyverklaring.html#verantwoordelijke">Bedrijfsgegevens</a>
 			<a href="mailto:info@legendsontheroad.be">Contact ›</a>
 		</nav>
 		<span>© 2026 Legends on the Road</span>

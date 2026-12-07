@@ -240,50 +240,25 @@ function lotAnalyticsValidDate(string $value): bool
 	return $date !== false && ($errors === false || ($errors['warning_count'] === 0 && $errors['error_count'] === 0)) && $date->format('Y-m-d') === $value;
 }
 
-function lotAnalyticsRecord(array $payload, string $userAgent, string $requestHost = ''): bool
-{
-	if (lotAnalyticsIsBot($userAgent)) {
-		return false;
-	}
-	$page = lotAnalyticsNormalizePage(is_string($payload['page'] ?? null) ? $payload['page'] : '');
-	$type = $payload['type'] ?? '';
-	$event = $payload['event'] ?? '';
-	if ($page === null || !in_array($type, ['pageview', 'event'], true)) {
-		return false;
-	}
-	if (($type === 'pageview' && $event !== '') || ($type === 'event' && $event !== 'signup_click')) {
-		return false;
-	}
-
-	$timestamp = new DateTimeImmutable('now', new DateTimeZone('Europe/Brussels'));
-	$date = $timestamp->format('Y-m-d');
-	$source = lotAnalyticsSource(is_string($payload['referrer'] ?? null) ? $payload['referrer'] : '', $requestHost);
-	$device = lotAnalyticsDevice($userAgent);
-	return lotAnalyticsWithLock(static function (string $directory) use ($date, $page, $type, $event, $source, $device): bool {
-		$day = lotAnalyticsReadDay($directory, $date);
-		if ($type === 'pageview') {
-			$day['pageviews']++;
-			$day['pages'][$page] = (int) ($day['pages'][$page] ?? 0) + 1;
-			if ($source !== 'internal') {
-				$day['visits']++;
-				$day['sources'][$source] = (int) ($day['sources'][$source] ?? 0) + 1;
-				$day['devices'][$device] = (int) ($day['devices'][$device] ?? 0) + 1;
-			}
-		} else {
-			$day['signup_clicks']++;
-		}
-		lotAnalyticsWriteJson($directory . DIRECTORY_SEPARATOR . $date . '.json', $day);
-		lotAnalyticsPrune($directory, $date);
-		return true;
-	});
-}
-
 function lotAnalyticsPrune(string $directory, string $today): void
 {
 	$markerFile = $directory . DIRECTORY_SEPARATOR . 'retention.json';
-	$marker = lotAnalyticsReadJson($markerFile, ['format' => 'lot-analytics-retention', 'version' => 1, 'last_run' => '']);
+	$marker = lotAnalyticsReadJson($markerFile, [
+		'format' => 'lot-analytics-retention',
+		'version' => 1,
+		'last_run' => '',
+		'retention_since' => '',
+	]);
 	if (($marker['format'] ?? '') !== 'lot-analytics-retention' || ($marker['version'] ?? 0) !== 1) {
 		throw new RuntimeException('The analytics retention marker is invalid.');
+	}
+	$retentionSince = $marker['retention_since'] ?? '';
+	if ($retentionSince === '') {
+		$retentionSince = $today;
+		$marker['retention_since'] = $retentionSince;
+		$marker['last_run'] = '';
+	} elseif (!is_string($retentionSince) || !lotAnalyticsValidDate($retentionSince)) {
+		throw new RuntimeException('The analytics retention start date is invalid.');
 	}
 	if (($marker['last_run'] ?? '') === $today) {
 		return;
@@ -294,13 +269,22 @@ function lotAnalyticsPrune(string $directory, string $today): void
 		throw new RuntimeException('Analytics retention cleanup could not inspect storage.');
 	}
 	foreach ($files as $file) {
-		if (preg_match('/\A([0-9]{4}-[0-9]{2}-[0-9]{2})\.json\z/', $file, $match) === 1 && $match[1] < $cutoff) {
+		if (
+			preg_match('/\A([0-9]{4}-[0-9]{2}-[0-9]{2})\.json\z/', $file, $match) === 1 &&
+			$match[1] >= $retentionSince &&
+			$match[1] < $cutoff
+		) {
 			if (!@unlink($directory . DIRECTORY_SEPARATOR . $file)) {
 				throw new RuntimeException('Expired analytics data could not be removed.');
 			}
 		}
 	}
-	lotAnalyticsWriteJson($markerFile, ['format' => 'lot-analytics-retention', 'version' => 1, 'last_run' => $today]);
+	lotAnalyticsWriteJson($markerFile, [
+		'format' => 'lot-analytics-retention',
+		'version' => 1,
+		'last_run' => $today,
+		'retention_since' => $retentionSince,
+	]);
 }
 
 function lotAnalyticsBucket(string $date, string $granularity): string
@@ -330,6 +314,8 @@ function lotAnalyticsReadRange(string $from, string $to, string $granularity): a
 	}
 
 	return lotAnalyticsWithLock(static function (string $directory) use ($from, $to, $granularity, $start, $end): array {
+		$today = (new DateTimeImmutable('today', new DateTimeZone('Europe/Brussels')))->format('Y-m-d');
+		lotAnalyticsPrune($directory, $today);
 		$result = [
 			'visits' => 0,
 			'pageviews' => 0,
@@ -368,6 +354,17 @@ function lotAnalyticsReadRange(string $from, string $to, string $granularity): a
 		ksort($result['series']);
 		arsort($result['pages']);
 		return $result;
+	});
+}
+
+function lotAnalyticsRecordSignupClick(): void
+{
+	$date = (new DateTimeImmutable('today', new DateTimeZone('Europe/Brussels')))->format('Y-m-d');
+	lotAnalyticsWithLock(static function (string $directory) use ($date): void {
+		lotAnalyticsPrune($directory, $date);
+		$day = lotAnalyticsReadDay($directory, $date);
+		$day['signup_clicks']++;
+		lotAnalyticsWriteJson($directory . DIRECTORY_SEPARATOR . $date . '.json', $day);
 	});
 }
 

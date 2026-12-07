@@ -1,6 +1,19 @@
 <?php
 declare(strict_types=1);
 
+ini_set('session.cookie_httponly', '1');
+ini_set('session.use_strict_mode', '1');
+$isHttps = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
+if (!headers_sent()) {
+    session_set_cookie_params([
+        'lifetime' => 0,
+        'path' => '/',
+        'domain' => '',
+        'secure' => $isHttps,
+        'httponly' => true,
+        'samesite' => 'Lax',
+    ]);
+}
 session_start();
 
 $types = [
@@ -90,12 +103,8 @@ function escape(string $value): string
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="description" content="Neem contact op met Legends on the Road.">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600;700&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="css/style.css">
+    <link rel="stylesheet" href="css/style.css?v=11">
     <link rel="stylesheet" href="css/analytics.css?v=1">
-    <script src="js/analytics.js?v=1" defer></script>
     <title><?= escape($formType['title'] ?? 'Contact') ?> | Legends on the Road</title>
 </head>
 <body class="home-page contact-form-page">
@@ -131,6 +140,7 @@ function escape(string $value): string
                         <p><?= nl2br(escape($formType['message'])) ?></p>
                         <p>Met vriendelijke groeten,<br>Je naam en telefoonnummer</p>
                     </div>
+                    <p class="review-guidance">We gebruiken je gegevens om op je aanvraag te reageren. We bewaren het bericht maximaal 12 maanden na afsluiting, tenzij een wettelijke verplichting of een geschil een langere bewaring vereist. <a href="privacyverklaring.html#contact">Lees meer over je privacy</a>.</p>
                     <button class="home-button" type="submit">Verstuur je aanvraag <span aria-hidden="true">›</span></button>
                 </form>
             <?php endif; ?>
@@ -140,6 +150,7 @@ function escape(string $value): string
         <a class="home-footer-brand" href="index.html">Legends on the Road</a>
         <a href="mailto:info@legendsontheroad.be">info@legendsontheroad.be</a>
         <a href="privacyverklaring.html">Privacyverklaring</a>
+        <a href="privacyverklaring.html#verantwoordelijke">Bedrijfsgegevens</a>
         <span>© 2026 Legends on the Road</span>
     </footer>
 </body>
