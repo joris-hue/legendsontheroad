@@ -2,10 +2,12 @@ on:
   push:
     branches:
       - main
+  workflow_dispatch:
 name: 🚀 Deploy website on push
 jobs:
   web-deploy:
     name: 🎉 Deploy
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
     - name: 🚚 Get latest code
