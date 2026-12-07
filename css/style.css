@@ -3034,14 +3034,15 @@ p.home-copy {
 }
 
 .home-sponsor-grid-featured {
-	grid-template-columns: repeat(2, minmax(0, 1fr));
+	grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .home-sponsor-grid-community {
-	grid-template-columns: repeat(2, minmax(0, 340px));
+	grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
-.home-sponsor-grid a {
+.home-sponsor-grid a,
+.home-sponsor-grid .home-sponsor-card {
 	display: grid;
 	min-height: 142px;
 	place-items: center;
@@ -3055,6 +3056,10 @@ p.home-copy {
 	width: 100%;
 	height: 100px;
 	object-fit: contain;
+}
+
+.home-sponsor-card-qlab img {
+	transform: scale(1.3);
 }
 
 .home-partners {
@@ -4044,7 +4049,8 @@ p.home-copy {
 		grid-template-columns: 1fr;
 	}
 
-	.home-sponsor-grid a {
+	.home-sponsor-grid a,
+	.home-sponsor-grid .home-sponsor-card {
 		min-height: 120px;
 	}
 
@@ -4408,6 +4414,12 @@ p.home-copy {
 	overflow: hidden;
 	place-items: center;
 	padding: 8px;
+}
+
+.sponsor-image a {
+	display: block;
+	width: 100%;
+	height: 100%;
 }
 
 .sponsor-image img {
